@@ -51,13 +51,12 @@
 // 2) Порт данных (порт TCP = 20)
 
 #include <network_common.hpp>
+#include <polling.hpp>
 
 #include <iostream>
 #include <cstring>
 #include <fstream>
 #include <filesystem>
-
-#include <sys/poll.h>
 
 namespace TftpCode
 {

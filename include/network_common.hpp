@@ -22,7 +22,8 @@
 // Определяем нужные типы
 using ssize_t = int;     // В Windows этого типа нет
 using socket_t = SOCKET; // В Windows тип сокета это обычный дескриптор, но размером с указатель
-using netsize_t = int;   // В Windows функции send и receive принимают тип int 
+using netsize_t = int;   // В Windows функции send и receive принимают тип int
+using socklen_t = int;
 
 // Обертка для вызова closesocket, предназначенного для закрытия сокета
 // Добавлен ради кроссплатформенности
