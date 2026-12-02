@@ -29,3 +29,4 @@ endif()
 
 # Подпроекты
 add_subdirectory(client_server)
+add_subdirectory(http_server)
