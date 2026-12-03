@@ -35,6 +35,7 @@
 #include <csignal>
 #include <string>
 #include <sstream>
+#include <format>
 
 #if defined(_WIN32) || defined(WIN32)
 using sockopt_t = char;
@@ -170,7 +171,21 @@ int main()
         {
             std::cerr << "Creating OK response!" << std::endl;
             Response res(version, HttpCode::OK);
-            res.AddData(MimeType::TEXT_PLAIN, "Data: user requested " + uri + ", handled!");
+            res.AddData(MimeType::HTML, std::format(
+            R"(
+<!DOCTYPE html>
+<html>
+    <head>
+        <title>Test Page</title>
+        <meta charset="UTF-8" />
+    </head>
+    <body>
+        <h1 style="color: red">Hello!</h1>
+        <p>This is a text paragraph!</p>
+        <p>{}</p>
+    </body>
+</html>
+            )", "Data: user requested " + uri + ", handled!"));
             data = res.Serialize();
         }
 
