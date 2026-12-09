@@ -58,6 +58,8 @@
 #include <fstream>
 #include <filesystem>
 
+#undef ERROR
+
 namespace TftpCode
 {
 
@@ -110,7 +112,7 @@ int main()
     // Например, 127.0.0.1:12345
     // По хорошему, этот адрес должен быть не петлей, но для теста сойдет
     std::string address = "127.0.0.1";
-    short port = 6969;
+    short port = 69;
 
     // Этими действиями мы преобразуем адрес к нужному внутреннему представлению
     sockaddr_in addr{};
@@ -142,8 +144,8 @@ int main()
 
         // Принимаем данные с клиента с помощью recv
         // В Unix для тех же целей можно использовать read()
-        ssize_t bytes = recvfrom(sock, &packet, static_cast<netsize_t>(sizeof(packet)), 0,
-                                 reinterpret_cast<sockaddr*>(&clientAddress), &clientLength);
+       ssize_t bytes = recvfrom(sock, reinterpret_cast<char*>(&packet), static_cast<netsize_t>(sizeof(packet)), 0,
+                         reinterpret_cast<sockaddr*>(&clientAddress), &clientLength);
         if (bytes <= 0)
         {
             break;
@@ -183,9 +185,8 @@ int main()
                     packet.block.pnum = htons(++pnum);
                     file.read(packet.block.filedata, sizeof(packet.block.filedata));
 
-                    size_t plen = sizeof(packet.opcode) + sizeof(packet.block.pnum) + file.gcount();
-                    bytes = sendto(sock, &packet, plen, 0,
-                                   reinterpret_cast<sockaddr*>(&clientAddress), sizeof(clientAddress));
+                    int plen = static_cast<int>(sizeof(packet.opcode) + sizeof(packet.block.pnum) + file.gcount());
+                    bytes = sendto(sock, reinterpret_cast<const char*>(&packet), plen, 0, reinterpret_cast<sockaddr*>(&clientAddress), sizeof(clientAddress));
                     if (bytes < static_cast<ssize_t>(plen))
                     {
                         if (bytes == -1)
@@ -200,7 +201,7 @@ int main()
                     }
 
                     // Обрабатываем ответ ACK на DATA (на самом деле, просто получаем, никак не обрабатывая, для простоты)
-                    bytes = recvfrom(sock, &packet, static_cast<netsize_t>(sizeof(packet)), 0, nullptr, nullptr);
+                    bytes = recvfrom(sock, reinterpret_cast<char*>(&packet), static_cast<netsize_t>(sizeof(packet)), 0, nullptr, nullptr);
                     if (ntohs(packet.opcode) == ERROR)
                     {
                         std::cerr << "Error occurred: " << packet.data << std::endl;
@@ -214,7 +215,84 @@ int main()
         // Обрабатываем запрос на отправку
         case WRQ:
             {
-                std::cerr << std::hex << "Not implemented for opcode = 0x" << WRQ << " (WRQ)" << std::endl;
+                std::filesystem::path filePath = packet.data;
+                if (filePath.is_absolute())
+                {
+                    std::cerr << "File path " << filePath << " is absolute, continue..." << std::endl;
+                    continue;
+                }
+
+                filePath = std::filesystem::path( FILES_PATH ) / filePath;
+
+                if (exists(filePath))      //проверка на существование файла
+                                                            //если существует, то нужно поменять имя, чтобы прошлый файл не перезаписался
+                {
+                    std::string stem = filePath.stem().string();            //имя файла
+                    std::string ext = filePath.extension().string();        //расширение файла
+                    int counter = 1;
+                    do
+                    {
+                        filePath = filePath.parent_path() / (stem + "_" + std::to_string(counter) + ext);
+                        counter++;
+                    } while (std::filesystem::exists(filePath));        //создаём имя имя_1.txt, если и такое имя есть -> 
+                                                                        //создаём имя_2.txt и так далее, пока имя не будет свободно
+                    std::cout << "File already exists, saving as: " << filePath << std::endl;
+                }
+                
+                std::ofstream file(filePath, std::ios::binary);      //в этот файл передаём данные. fstream для чтения и записи
+                if (!file.is_open())
+                {
+                    std::cerr << "Error ocurrred during creating file." << std::endl;
+                    continue;
+                }
+
+                packet.opcode = htons(ACK);
+                packet.block.pnum = htons(0); // ack номер 0 при получении запроса wrq
+                sendto(sock, reinterpret_cast<const char*>(&packet), 4, 0,
+                       reinterpret_cast<sockaddr*>(&clientAddress), sizeof(clientAddress));
+
+                uint16_t expected_pnum = 1;     //номера последующих ack пакетов
+                bool transfer_complete = false;
+
+                while (!transfer_complete)
+                {
+                    bytes = recvfrom(sock, reinterpret_cast<char*>(&packet), static_cast<netsize_t>(sizeof(packet)), 0,
+                                     reinterpret_cast<sockaddr*>(&clientAddress), &clientLength);
+                    
+                    if (bytes <= 0) {
+                        std::cerr << "Connection lost." << std::endl;
+                        break;
+                    }
+
+                    if (ntohs(packet.opcode) == DATA) 
+                    {
+                        uint16_t current_pnum = ntohs(packet.block.pnum);
+
+                        if (current_pnum == expected_pnum) 
+                        {
+                            size_t data_size = bytes - 4;       //data состоит из 2 б opcode + 2 б на номер
+                                                                // + остальное содержимое -> чтобы вытащить только содержимое,
+                                                                //нужно отнять 4 б заголовка
+                            file.write(packet.block.filedata, data_size);
+
+                            packet.opcode = htons(ACK);
+                            packet.block.pnum = htons(current_pnum); 
+                            sendto(sock, reinterpret_cast<const char*>(&packet), 4, 0,
+                                   reinterpret_cast<sockaddr*>(&clientAddress), sizeof(clientAddress));
+                            expected_pnum++;
+
+                            if (data_size < 512)
+                            {
+                                transfer_complete = true;
+                            }
+                        }
+                    }
+                }
+                file.close();
+                if (transfer_complete)
+                {
+                    std::cout << "File " << filePath << " successfully received!" << std::endl;
+                }
             }
             break;
         // Остальное не обрабатываем
