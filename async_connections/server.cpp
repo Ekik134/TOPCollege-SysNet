@@ -14,6 +14,7 @@
 #include <mutex>
 #include <atomic>
 #include <list>
+#include <string>
 
 std::atomic_bool run = true;
 std::mutex mutex;

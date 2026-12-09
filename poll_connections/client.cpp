@@ -72,23 +72,31 @@ int main()
         return 1;
     }
 
-    std::cout << "Connected, start writing messages!" << std::endl;
+    std::cout << "Connected! Waiting for the game to start..." << std::endl;
 
-    while (true)
+    std::cout << "Enter your move (r - rock, p - paper, s - scissors): ";
+    std::getline(std::cin, line);
+
+    send(sock, line.c_str(), static_cast<netsize_t>(line.size()), 0);
+
+    std::cout << "Move sent. Waiting for result..." << std::endl;
+
+    char buffer[64];
+    ssize_t bytes = recv(sock, buffer, static_cast<netsize_t>(sizeof(buffer) - 1), 0);
+    if (bytes > 0)
     {
-        // Вводим значения, пока не отправим Ctrl + D (Ctrl + C) или не введем .exit
-        std::getline(std::cin, line);
-        if (line == ".exit" || std::cin.eof())
-        {
-            break;
-        }
-
-        // Отправляем данные на сервер с помощью send
-        // В Unix для тех же целей можно использовать write()
-        send(sock, line.c_str(), static_cast<netsize_t>(line.size()), 0);
+        buffer[bytes] = '\0';
+        std::cout << "Result from server: " << buffer << std::endl;
+    }
+    else
+    {
+        std::cerr << "Error receiving result from server (bytes: " << bytes << ")." << std::endl;
     }
 
-    // Закрываем сокет, вместе с ним соединение
+    std::cout << "Game over. Press Enter to exit..." << std::endl;
+    std::cin.get();
+
+    // Закрываем сокет
     close(sock);
 
     Cleanup();

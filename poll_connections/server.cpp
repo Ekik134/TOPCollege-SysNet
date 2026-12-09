@@ -11,50 +11,57 @@
 #include <iostream>
 #include <cstring>
 #include <vector>
+#include <string>
+#include <algorithm>
+
+
+std::string determine_winner(char move1, char move2)
+{
+    if (move1 == move2) return "draw";
+    if ((move1 == 'r' && move2 == 's') || 
+        (move1 == 's' && move2 == 'p') || 
+        (move1 == 'p' && move2 == 'r')) 
+    {
+        return "win";
+    }
+    return "lose";
+}
+
+std::string move_name(char move) {
+    if (move == 'r') return "Rock";
+    if (move == 'p') return "Paper";
+    if (move == 's') return "Scissors";
+    return "Unknown";
+}
 
 int main()
 {
     Startup();
 
-    // Создаем файловый дескриптор сокета:
-    // - AF_INET означает "Address Family - internet IPv4"
-    // - SOCK_STREAM - это потоковый сокет, для взаимодействия по сети будет использоваться
-    //                 протокол транспортного уровня TCP (выполняется контроль передачи)
-    // - 0 - протокол выбирается автоматически, однако можно указать что-либо конкретное
     socket_t sock = socket(AF_INET, SOCK_STREAM, 0);
-    if (sock == -1)
+    if (sock == INVALID_SOCKET)
     {
         std::cerr << "Error creating socket: " << std::strerror( errno ) << std::endl;
         return 1;
     }
 
-    // Задаем адрес сервера, по которому будет закреплен сокет 
-    // Например, 127.0.0.1:12345
-    // По хорошему, этот адрес должен быть не петлей, но для теста сойдет
     std::string address = "127.0.0.1";
     short port = 12345;
 
-    // Этими действиями мы преобразуем адрес к нужному внутреннему представлению
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
-    // Обратите внимание на функцию htons - она расшифровывается как
-    // Host TO Network Short - перевести порядок следования байт в числе типа short из хостового в сетевой
-    // Сетевой порядок следования байт - это Big Endian, а на хосте с архитектурой x86 - Little Endian.
     addr.sin_port = htons(port);
     inet_pton(AF_INET, address.c_str(), &addr.sin_addr);
 
-    // Закрепляем сокет сервера за переданным адресом
     int rv = bind(sock, reinterpret_cast< sockaddr* >( &addr ), sizeof(sockaddr_in));
     if (rv == -1)
     {
         std::cerr << "Error binding socket: " << std::strerror( errno ) << std::endl;
-        close(sock); // При любой ошибке и дальше нужно сначала закрыть сокет, а потом выйти
+        close(sock);
         return 1;
     }
 
-    // Прослушиваем сокет на наличие ожидающих обработки подключений
-    // Второй аргумент здесь - это максимальное количество ожидаемых подключений в очереди
-    rv = listen(sock, 1);
+    rv = listen(sock, 2); 
     if (rv == -1)
     {
         std::cerr << "Error listening socket: " << std::strerror( errno ) << std::endl;
@@ -64,73 +71,103 @@ int main()
 
     std::cout << "Started listening connections on " << address << ":" << port << std::endl;
 
-    std::vector<pollfd_t> pollStruct
-    {
-        {
-            .fd = sock,
-            .events = POLLIN,
-            .revents = 0,
-        }
-    };
-
+    std::vector<pollfd_t> pollStruct { { .fd = sock, .events = POLLIN, .revents = 0 } };
+    std::vector<char> playerMoves;
     char data[64];
+
     while (true)
     {
-        int n = poll(pollStruct.data(), pollStruct.size(), -1);
+        int n = poll(pollStruct.data(), static_cast<int>(pollStruct.size()), -1);
+        
         if (n > 0)
         {
             if (pollStruct[0].revents & POLLIN)
             {
                 sockaddr_in clientAddress{ .sin_family = AF_INET, .sin_port = 0, .sin_addr = {}, .sin_zero = {}};
-                socklen_t socklen = 0;
+                socklen_t socklen = sizeof(sockaddr_in);
 
-                // Принимаем подключение, если оно есть, а если его нет - просто блокируемся и ждем
-                // Два следующих аргумента нужны для сохранения адреса подключившегося клиента, мы их не используем
                 socket_t client = accept(sock, reinterpret_cast<sockaddr*>(&clientAddress), &socklen);
                 if (client == INVALID_SOCKET)
                 {
-                    std::cerr << "Error accepting client: " << std::strerror( errno ) << std::endl;
-                    close(sock);
-                    return 1;
+                    int err = WSAGetLastError();
+                    if (err != WSAECONNRESET) {
+                        std::cerr << "Error accepting client: " << err << std::endl;
+                    }
+                    continue; 
                 }
-                std::cout << "Connected!" << std::endl;
+                std::cout << "Connected new player! (fd: " << client << ")" << std::endl;
                 pollStruct.push_back(pollfd{ .fd = client, .events = POLLIN, .revents = 0 });
             }
-            else
+
+            for (size_t i = 1; i < pollStruct.size(); ++i)
             {
-                for (size_t i = 1; i < pollStruct.size(); ++i)
+                if (pollStruct[i].fd == INVALID_SOCKET) continue;
+
+                if (pollStruct[i].revents & POLLIN)
                 {
-                    if (pollStruct[i].revents & POLLIN)
+                    ssize_t bytes = recv(pollStruct[i].fd, data, static_cast<netsize_t>(sizeof(data) - 1), 0);
+                    if (bytes <= 0)
                     {
-                        // Принимаем данные с клиента с помощью recv
-                        // В Unix для тех же целей можно использовать read()
-                        ssize_t bytes = recv(pollStruct[i].fd, data, static_cast<netsize_t>(sizeof(data)), 0);
-                        if (bytes <= 0)
+                        std::cout << "Player (fd: " << pollStruct[i].fd << ") disconnected." << std::endl;
+                        close(pollStruct[i].fd);
+                        pollStruct[i].fd = INVALID_SOCKET;
+                        continue;
+                    }
+
+                    data[bytes] = '\0';
+                    std::cout << "Received move from player (fd: " << pollStruct[i].fd << "): " << data[0] << std::endl;
+                    playerMoves.push_back(data[0]);
+
+                    if (playerMoves.size() == 2 && pollStruct.size() >= 3)
+                    {
+                        char move1 = playerMoves[0];
+                        char move2 = playerMoves[1];
+
+                        std::string result1 = determine_winner(move1, move2);
+                        std::string result2 = (result1 == "win") ? "lose" : (result1 == "lose" ? "win" : "draw");
+
+                        std::cout << "\nRESULT\n" << std::endl;
+                        std::cout << "Player 1 played: " << move_name(move1) << std::endl;
+                        std::cout << "Player 2 played: " << move_name(move2) << std::endl;
+                        
+                        if (result1 == "win") std::cout << "WINNER: Player 1" << std::endl;
+                        else if (result2 == "win") std::cout << "WINNER: Player 2" << std::endl;
+                        else std::cout << "WINNER: Draw!" << std::endl;
+                        // -----------------------------------
+
+                        int playersFound = 0;
+                        for (size_t j = 1; j < pollStruct.size() && playersFound < 2; ++j)
                         {
-                            pollStruct[i].fd = -1;
-                            continue;
+                            if (pollStruct[j].fd != INVALID_SOCKET)
+                            {
+                                std::string res = (playersFound == 0) ? result1 : result2;
+                                send(pollStruct[j].fd, res.c_str(), static_cast<netsize_t>(res.size()), 0);
+                                
+                                close(pollStruct[j].fd);
+                                pollStruct[j].fd = INVALID_SOCKET;
+                                playersFound++;
+                            }
                         }
 
-                        std::cout.write(data, bytes);
-                        std::cout << std::endl;
+                        playerMoves.clear();
+                        break; 
                     }
-                    else if (pollStruct[i].revents & POLLNVAL)
-                    {
-                        pollStruct[i].fd = -1;
-                    }
+                }
+                else if (pollStruct[i].revents & (POLLERR | POLLHUP | POLLNVAL))
+                {
+                    close(pollStruct[i].fd);
+                    pollStruct[i].fd = INVALID_SOCKET;
                 }
             }
         }
-        else
+        else if (n < 0)
         {
-            std::cerr << "poll interrupted" << std::endl;
+            std::cerr << "poll interrupted or error" << std::endl;
             break;
         }
     }
 
-    // Закрываем сокет, вместе с ним соединение
     close(sock);
-
     Cleanup();
     return 0;
 }
