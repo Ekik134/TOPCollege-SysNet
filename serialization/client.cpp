@@ -77,19 +77,33 @@ int main()
 
     while (true)
     {
-        // Вводим значения, пока не отправим Ctrl + D (Ctrl + C) или не введем .exit
-        std::getline(std::cin, line);
-        if (line == ".exit" || std::cin.eof())
-        {
-            break;
+        Ticket ticket;
+
+        std::cout << "Enter applicant name: ";
+        if (!std::getline(std::cin, ticket.name) || ticket.name == ".exit") break;
+
+        std::cout << "Enter problem description: ";
+        if (!std::getline(std::cin, ticket.description)) break;
+
+        std::cout << "Enter priority: ";
+        if (!std::getline(std::cin, ticket.priority)) break;
+
+        std::cout << "Enter resolution time (hours): ";
+        std::string timeStr;
+        if (!std::getline(std::cin, timeStr)) break;
+        
+        try {
+            ticket.timeToResolve = std::stod(timeStr);
+        } catch (...) {
+            std::cerr << "Invalid number format for time. Try again." << std::endl;
+            continue;
         }
 
-        // Отправляем данные на сервер с помощью send
-        // В Unix для тех же целей можно использовать write()
-        Data data(line);
+        Data data(ticket);
         try
         {
             data.SendTo(sock);
+            std::cout << "Ticket sent!" << std::endl;
         }
         catch(const std::exception&)
         {

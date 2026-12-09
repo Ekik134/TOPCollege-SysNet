@@ -75,16 +75,25 @@ int main()
 
     while (true)
     {
-        // Принимаем данные с клиента с помощью recv
-        // В Unix для тех же целей можно использовать read()
         try
         {
             Data data = Data::ReceiveFrom(client);
-            std::cout << data << std::endl;
+            
+            try {
+                Ticket t = Data::ParseTicket(data);
+                std::cout << "\nNew Ticket Received\n" << std::endl;
+                std::cout << "Applicant: " << t.name << std::endl;
+                std::cout << "Problem:   " << t.description << std::endl;
+                std::cout << "Priority:  " << t.priority << std::endl;
+                std::cout << "Time (h):  " << t.timeToResolve << std::endl;
+            } catch (const std::exception& e) {
+                std::cerr << "Failed to parse ticket data: " << e.what() << std::endl;
+                std::cout << "Raw data: " << data << std::endl;
+            }
         }
         catch ( const std::exception& )
         {
-            std::cerr << "Could not receive data!" << std::endl;
+            std::cerr << "Client disconnected or error receiving data." << std::endl;
             break;
         }
     }
