@@ -25,6 +25,8 @@
 //    - !!! После заголовков идет пустая строка ВСЕГДА.
 // 3) (необязательно) Тело - произвольный текст 
 
+#define _CRT_SECURE_NO_WARNINGS
+
 #include "response.hpp"
 
 #include <polling.hpp>
@@ -36,12 +38,17 @@
 #include <string>
 #include <sstream>
 #include <format>
+#include <fstream>
+#include <filesystem>
+
 
 #if defined(_WIN32) || defined(WIN32)
 using sockopt_t = char;
 #else
 using sockopt_t = int;
 #endif
+
+namespace fs = std::filesystem;
 
 volatile bool run = true;
 
@@ -115,6 +122,7 @@ int main()
         if (poll(&psock, 1, -1) == -1)
         {
             run = false;
+
             break;
         }
 
@@ -158,6 +166,12 @@ int main()
         std::string version;
         req >> request >> uri >> version;
 
+        if (request.empty())
+        {
+            close(client);
+            continue;
+        }
+
         std::cout << "Requested: " << request << ", route: " << uri << ", with version = " << version << std::endl;
 
         std::string data;
@@ -169,36 +183,59 @@ int main()
         }
         else
         {
-            std::cerr << "Creating OK response!" << std::endl;
-            Response res(version, HttpCode::OK);
-            res.AddData(MimeType::HTML, std::format(
-            R"(
-<!DOCTYPE html>
-<html>
-    <head>
-        <title>Test Page</title>
-        <meta charset="UTF-8" />
-    </head>
-    <body>
-        <h1 style="color: red">Hello!</h1>
-        <p>This is a text paragraph!</p>
-        <p>{}</p>
-    </body>
-</html>
-            )", "Data: user requested " + uri + ", handled!"));
-            data = res.Serialize();
+            fs::path exeDir = fs::current_path();
+            
+            std::string relativePathStr = uri;
+            if (!relativePathStr.empty() && relativePathStr[0] == '/') {
+                relativePathStr.erase(0, 1);
+            }
+            
+            fs::path fullPath = exeDir / relativePathStr;
+            
+            std::string ext = fullPath.extension().string();
+            bool isValidExt = (ext == ".txt" || ext == ".log");
+
+            if (isValidExt && fs::exists(fullPath) && fs::is_regular_file(fullPath))
+            {
+                std::ifstream file(fullPath, std::ios::binary);
+                if (file)
+                {
+                    std::ostringstream fileContent;
+                    fileContent << file.rdbuf();
+                    
+                    std::cerr << "Serving file: " << fullPath << std::endl;
+                    Response res(version, HttpCode::OK);
+                    res.AddData(MimeType::TEXT_PLAIN, fileContent.str());
+                    data = res.Serialize();
+                }
+                else
+                {
+                    Response res(version, HttpCode::NOT_FOUND);
+                    res.AddData(MimeType::TEXT_PLAIN, "Error reading file");
+                    data = res.Serialize();
+                }
+            }
+            else
+            {
+                std::cerr << "File not found or invalid extension: " << fullPath << std::endl;
+                Response res(version, HttpCode::NOT_FOUND);
+                res.AddData(MimeType::TEXT_PLAIN, "File not found");
+                data = res.Serialize();
+            }
         }
 
         size_t totalSent = 0;
         while (totalSent < data.size())
         {
-            ssize_t bytes = send(client, data.c_str() + totalSent, data.size() - totalSent, 0);
+            ssize_t bytes = send(client, data.c_str() + totalSent, static_cast<int>(data.size() - totalSent), 0);
             if (bytes <= 0)
             {
-                std::cerr << "Error: " << std::strerror(errno) << std::endl;
+                std::cerr << "Error sending data: " << std::strerror(errno) << std::endl;
+                break;
             }
             totalSent += static_cast<size_t>(bytes);
         }
+
 
         close(client);
     }

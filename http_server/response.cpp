@@ -14,6 +14,7 @@ std::string HttpCodeToString(HttpCode code)
     switch (code)
     {
     ENUM_TO_STRING_CASE(OK);
+    ENUM_TO_STRING_CASE(NOT_FOUND);
     ENUM_TO_STRING_CASE(METHOD_NOT_ALLOWED);
     default:
         throw std::exception{};
@@ -48,10 +49,10 @@ void Response::AddHeader(std::string name, std::string value)
     headers.emplace(std::move(name), std::move(value));
 }
 
-void Response::AddData(MimeType mimeType, std::string data)
+void Response::AddData(MimeType mimeType, std::string newData)
 {
     headers.emplace("Content-Type", MimeTypeToString(mimeType));
-    this->data.swap(data);
+    this->data.swap(newData); 
 }
 
 std::string Response::Serialize() const

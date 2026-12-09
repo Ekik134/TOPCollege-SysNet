@@ -7,6 +7,7 @@
 enum class HttpCode
 {
     OK = 200,
+    NOT_FOUND = 404,
     METHOD_NOT_ALLOWED = 405,
 };
 
@@ -24,7 +25,7 @@ public:
 
     void AddHeader(std::string name, std::string value);
 
-    void AddData(MimeType mimeType, std::string data);
+    void AddData(MimeType mimeType, std::string newData);
 
     std::string Serialize() const;
 
